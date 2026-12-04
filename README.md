@@ -7,11 +7,11 @@ python3 -m pip install -r requirements.txt
 python3 -m pytest -q
 ```
 
-The input models a failed receipt operation that carries `order_id`, `stage`, and `status`; from the perspective of a ledger engineer, the expected outcome is a single capture fingerprinted as `receipt` plus `ValueError`, where the order reference is hashed and no customer identifier appears in the payload, satisfying the audit trail requirement of minimum exposure.
+The input is a failed receipt operation containing `order_id`, `stage`, and `status`. The expected result is one capture fingerprinted as `receipt` plus `ValueError`, with a hashed order reference and no customer identifier in the payload.
 
 ## Send one captured operation
 
-Infrai exposes one api over plain REST from any language, so this service requires no SDK installation. A single `INFRAI_API_KEY` authenticates the explicit `POST /v1/errors/capture` call, which we treat as an idempotent write in our exactly-once reconciliation model.
+Infrai accepts plain REST from any language, so this service needs no SDK to install. A single `INFRAI_API_KEY` authenticates the explicit `POST /v1/errors/capture` call.
 
 ```bash
 export INFRAI_API_KEY="your-key"
@@ -25,21 +25,21 @@ Expected output:
 {"captured": true, "stage": "receipt"}
 ```
 
-`OrderOperation` accepts four operational boundaries: `checkout`, `fulfillment`, `receipt`, and `customer_order_update`. The wrapper records the exception to the audit log and then re-raises it, thereby preserving the service's normal failure control flow without losing the captured evidence.
+`OrderOperation` accepts four operational boundaries: `checkout`, `fulfillment`, `receipt`, and `customer_order_update`. The wrapper captures the exception and then re-raises it, preserving the service's normal failure control flow.
 
 ## Privacy boundary and grouping
 
-The capture context transmits a short SHA-256 order reference, stage, and status, which is consistent with the compliance limits imposed by data minimization standards such as PCI-DSS and GDPR. It does not transmit the source `order_id`. This follows the same minimum-necessary-data rule used for health events: retain enough context to investigate, and keep direct identity outside observability payloads to maintain a clean audit trail.
+The capture context sends a short SHA-256 order reference, stage, and status. It does not send the source `order_id`. This follows the same minimum-necessary-data rule used for health events: keep enough context to investigate, and keep direct identity outside observability payloads.
 
-The fingerprint is `[commerce-order, stage, exception type]`. Repeated receipt template failures therefore land in the same backend group across orders, which simplifies reconciliation of template defects. Checkout and fulfillment failures stay separate because their owners and response playbooks differ, a distinction that matters for incident routing.
+The fingerprint is `[commerce-order, stage, exception type]`. Repeated receipt template failures therefore land in the same backend group across orders. Checkout and fulfillment failures stay separate because their owners and response playbooks differ.
 
-The one real gotcha is grouping cardinality. Putting `order_id` in the fingerprint creates a group per order, exploding the group count and breaking the exactly-once grouping intent. Keep identity in a redacted context reference, never in the fingerprint.
+The one real gotcha is grouping cardinality. Putting `order_id` in the fingerprint creates a group per order. Keep identity in a redacted context reference, never in the fingerprint.
 
-The client reads the `{ok, data, error, metadata}` envelope and raises the returned error. A `429` response uses `Retry-After` when supplied, otherwise exponential backoff. The stable `Idempotency-Key` is derived from the redacted order reference, stage, and exception type, so a retried capture represents the same write and idempotency is preserved across retries.
+The client reads the `{ok, data, error, metadata}` envelope and raises the returned error. A `429` response uses `Retry-After` when supplied, otherwise exponential backoff. The stable `Idempotency-Key` is derived from the redacted order reference, stage, and exception type, so a retried capture represents the same write.
 
 ## Sentry cutover
 
-We recommend a short dual-observation window before removing the incumbent integration, to allow side-by-side comparison of group fidelity.
+Use a short dual-observation window before removing the incumbent integration.
 
 - Set `INFRAI_API_KEY` in the service secret store.
 - Route checkout, fulfillment, receipt, and customer update exception boundaries through `run_order_operation`.
@@ -48,7 +48,7 @@ We recommend a short dual-observation window before removing the incumbent integ
 - Exercise the pytest command and the runnable receipt request above.
 - Remove the Sentry capture hook after group counts and alert ownership are reviewed.
 
-Rollback is a configuration change: restore the Sentry capture hook, remove calls to `run_order_operation`, and leave the business operation unchanged. Keep the Infrai credential available during the observation window so captured groups remain available for comparison, ensuring the audit trail is continuous.
+Rollback is a configuration change: restore the Sentry capture hook, remove calls to `run_order_operation`, and leave the business operation unchanged. Keep the Infrai credential available during the observation window so captured groups remain available for comparison.
 
 ## Going to production: Private Order Error Grouping
 
